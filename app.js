@@ -144,6 +144,11 @@ async function guard(fn) {
   if (busy) return;
   busy = true;
   main.inert = true;
+  main.setAttribute("aria-busy", "true");
+  main.setAttribute("aria-disabled", "true");
+  const rolling = $("#roll");
+  const label = rolling?.textContent;
+  if (rolling) rolling.textContent = "Saving…";
   const timer = setTimeout(
     () => notify("Connecting… Check your network if this continues."),
     3000,
@@ -156,6 +161,9 @@ async function guard(fn) {
     clearTimeout(timer);
     busy = false;
     main.inert = false;
+    main.removeAttribute("aria-disabled");
+    main.removeAttribute("aria-busy");
+    if (rolling?.isConnected) rolling.textContent = label;
   }
 }
 async function connect(key, name, create = false) {

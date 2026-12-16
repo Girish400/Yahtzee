@@ -432,3 +432,6 @@ em {
     position: static;
   }
 }
+main[aria-busy="true"] button {
+  opacity: 0.65;
+}

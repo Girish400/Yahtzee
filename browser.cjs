@@ -113,6 +113,7 @@ server.listen(0, "127.0.0.1", async () => {
         await active.goto(link);
         await active.waitForSelector('[data-die="0"][aria-pressed=true]');
         await active.click("#roll");
+        await active.getByText(/Roll 2 \/ 3/).waitFor();
         await active.click("#roll");
         for (const p of pages) {
           await p.getByText(/Roll 3 \/ 3/).waitFor();
