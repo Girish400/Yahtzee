@@ -103,6 +103,9 @@ export function move(state, actor, action, random = five) {
     }
     g.active = contenders[0];
     g.turn = 0;
+    g.startedAt = Date.now();
+    delete g.endedAt;
+    delete g.last;
     g.phase = "play";
     reset(g);
     return g;
@@ -133,7 +136,10 @@ export function move(state, actor, action, random = five) {
     g.turn++;
     g.active = (g.active + 1) % g.players.length;
     reset(g);
-    if (g.turn === 13 * g.players.length) g.phase = "done";
+    if (g.turn === 13 * g.players.length) {
+      g.phase = "done";
+      g.endedAt = Date.now();
+    }
   }
   return g;
 }

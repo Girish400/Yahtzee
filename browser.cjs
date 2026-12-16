@@ -4,18 +4,27 @@ const fs = require("node:fs");
 const server = require("node:http").createServer((req, res) => {
   const name = req.url.split("?")[0].slice(1) || "index.html";
   if (
-    !["index.html", "app.js", "online.js", "game.js", "style.css"].includes(
-      name,
-    )
+    ![
+      "index.html",
+      "app.js",
+      "online.js",
+      "game.js",
+      "style.css",
+      "sheet.js",
+      "effects.js",
+      "scorepad.png",
+    ].includes(name)
   )
     return res.writeHead(404).end();
   res.setHeader(
     "Content-Type",
-    name.endsWith("js")
-      ? "text/javascript"
-      : name.endsWith("css")
-        ? "text/css"
-        : "text/html",
+    name.endsWith("png")
+      ? "image/png"
+      : name.endsWith("js")
+        ? "text/javascript"
+        : name.endsWith("css")
+          ? "text/css"
+          : "text/html",
   );
   res.end(fs.readFileSync(name));
 });
@@ -59,7 +68,36 @@ server.listen(0, "127.0.0.1", async () => {
     await local.click("#add");
     await local.fill("#more input", "Bob");
     await local.click(".wide");
+    await local.evaluate(() => {
+      const Base = window.AudioContext;
+      window.instances = [];
+      window.AudioContext = class extends Base {
+        constructor() {
+          super();
+          instances.push(this);
+        }
+      };
+    });
+    for (let i = 0; i < 3; i++) {
+      await local.click("#sound");
+      await local.click("#sound");
+    }
+    await local.waitForFunction(
+      () =>
+        instances.length === 3 && instances.every((c) => c.state === "closed"),
+    );
+    await local.click("#sound");
     await local.click("#roll");
+    assert.equal(await local.locator(".cube").count(), 5);
+    await local.waitForSelector(".cube", { state: "detached" });
+    await local.click('[data-die="1"]');
+    await local.click("#roll");
+    assert.equal(await local.locator(".cube").count(), 4);
+    assert.equal(await local.locator('[data-die="1"] .cube').count(), 0);
+    await local.emulateMedia({ reducedMotion: "reduce" });
+    await local.click("#roll");
+    assert.equal(await local.locator(".cube").count(), 0);
+    console.log("Sound, holds, animations and reduced motion passed");
     await local.reload();
     await local.waitForSelector("[data-score]");
     if (process.env.PREVIEW) await local.screenshot({ path: "../game.png" });
@@ -78,10 +116,28 @@ server.listen(0, "127.0.0.1", async () => {
     await host.waitForSelector("#start");
     code = new URL(host.url()).searchParams.get("join");
     console.log("Created", code);
-    const pages = [host, await open(375), await open(412)];
+    await host.click("#qr");
+    await host.waitForSelector("#image canvas", { state: "attached" });
+    const sibling = await host.context().newPage();
+    await sibling.goto(host.url());
+    await sibling.waitForSelector("#name");
+    await sibling.fill("#name", "Guest 0");
+    await sibling.click(".wide");
+    await sibling.waitForSelector("#copy");
+    assert.equal(await sibling.locator("#start").count(), 0);
+    await sibling.reload();
+    await sibling.getByText("Guest 0 (you)").waitFor();
+    await sibling.close();
+    console.log("QR and same-browser independent tab seats passed");
+    const pages = [host, await host.context().newPage(), await open(412)];
     await Promise.all(
       pages.slice(1).map(async (p, i) => {
         await p.goto(host.url());
+        if (i === 0) {
+          await p.getByText("Resume as Guest 0").click();
+          await p.waitForSelector("#copy");
+          return;
+        }
         await p.fill("#name", "Guest " + i);
         await p.click(".wide");
         await p.waitForSelector("#copy");
@@ -89,6 +145,10 @@ server.listen(0, "127.0.0.1", async () => {
     );
     await host.getByText("Players · 3/6").waitFor();
     await host.click("#start");
+    if (process.env.PREVIEW) {
+      await host.waitForSelector(".sheet");
+      await host.screenshot({ path: "../desktop.png", fullPage: true });
+    }
     for (let turn = 0; turn < 39; turn++) {
       const name = await host.locator(".felt h2").innerText();
       let active = pages.find((p, i) =>
@@ -111,6 +171,9 @@ server.listen(0, "127.0.0.1", async () => {
         active.setDefaultTimeout(15000);
         active.on("pageerror", (e) => errors.push(e.message));
         await active.goto(link);
+        await active
+          .getByText("Resume as " + name.split("’")[0], { exact: true })
+          .click();
         await active.waitForSelector('[data-die="0"][aria-pressed=true]');
         await active.click("#roll");
         await active.getByText(/Roll 2 \/ 3/).waitFor();

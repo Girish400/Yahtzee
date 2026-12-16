@@ -1,3 +1,5 @@
+import { sheet } from "./sheet.js";
+import { toggleSound, sound, tumble } from "./effects.js";
 import { move, player, lobby, labels, offers, totals } from "./game.js";
 const $ = (s) => document.querySelector(s),
   main = $("main");
@@ -15,9 +17,7 @@ let game,
   online,
   stop,
   busy = false,
-  view,
-  noticeTimer,
-  context;
+  noticeTimer;
 const storage = (k) => (k.startsWith("seat") ? localStorage : sessionStorage);
 const read = (k) => {
   try {
@@ -50,20 +50,8 @@ function ask(title, msg, accept) {
 }
 $("#rules").onclick = () => $("#guide").showModal();
 $("#sound").onclick = () => {
-  context = context ? null : new AudioContext();
-  $("#sound").textContent = context ? "Sound on" : "Sound off";
-  beep();
+  $("#sound").textContent = toggleSound() ? "Sound on" : "Sound off";
 };
-function beep() {
-  if (!context) return;
-  const tone = context.createOscillator(),
-    gain = context.createGain();
-  tone.connect(gain).connect(context.destination);
-  gain.gain.value = 0.09;
-  gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.16);
-  tone.start();
-  tone.stop(context.currentTime + 0.17);
-}
 $("#leave").onclick = () =>
   ask(
     "Leave table?",
@@ -118,6 +106,24 @@ function home(mode) {
       row.firstChild.focus();
       $("#add").hidden = $("#more").childElementCount === 5;
     };
+  if (mode === "Join") {
+    const seats = document.createElement("div");
+    $("#code").parentElement.after(seats);
+    const refresh = () => {
+      seats.replaceChildren();
+      const key = $("#code").value.trim().toUpperCase();
+      if (!/^[A-Z0-9]{6}$/.test(key)) return;
+      for (const { id, name } of remembered(key)) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "Resume as " + name;
+        button.onclick = () => guard(() => connect(key, "", false, id));
+        seats.append(button);
+      }
+    };
+    $("#code").oninput = refresh;
+    refresh();
+  }
   $("main form").onsubmit = (e) => {
     e.preventDefault();
     guard(async () => {
@@ -166,14 +172,28 @@ async function guard(fn) {
     if (rolling?.isConnected) rolling.textContent = label;
   }
 }
-async function connect(key, name, create = false) {
+function remembered(key) {
+  try {
+    const seats = JSON.parse(read("seats-" + key) || "[]");
+    const old = read("seat" + key);
+    if (old && !seats.some((p) => p.id === old))
+      seats.push({ id: old, name: "previous player" });
+    return seats;
+  } catch {
+    return [];
+  }
+}
+async function connect(key, name, create = false, resume) {
   if (!/^[A-Z0-9]{6}$/.test(key))
     throw Error("Enter a six-character room code.");
   online = await import("./online.js");
-  me = (!create && read("seat" + key)) || crypto.randomUUID();
+  me = resume || crypto.randomUUID();
   const g = await online.enter(key, me, name, create);
   code = key;
-  save("seat" + key, me);
+  save("tab-" + key, me);
+  const seats = remembered(key).filter((p) => p.id !== me);
+  seats.push({ id: me, name: g.players.find((p) => p.id === me).name });
+  save("seats-" + key, JSON.stringify(seats));
   history.replaceState(null, "", "?join=" + code);
   receive(g);
   stop = online.watch(key, receive, (e) => notify(e.message));
@@ -185,14 +205,18 @@ function receive(g) {
   }
   if (game && g.rev <= game.rev) return;
   if (game?.turn !== g.turn || game?.phase !== g.phase) {
-    view = g.active;
     $("#confirm").close();
     window.scrollTo(0, 0);
   }
-  if (game && g.rolls !== game.rolls) beep();
+  const previous = game;
+  const rolled = previous && g.rolls && g.rolls !== previous.rolls;
+  if (previous && g.phase === "done") sound("win");
+  else if (previous && g.turn > previous.turn) sound("score");
+  else if (previous && g.rolls && !rolled) sound("hold");
   game = g;
   if (!code) save("table8", JSON.stringify({ game }));
   render();
+  if (rolled) tumble(g.dice, g.held, die);
 }
 function act(type, index) {
   const actor = code ? me : game.players[type === "start" ? 0 : game.active].id;
@@ -233,6 +257,9 @@ function render() {
       const s = document.createElement("script");
       s.src =
         "https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js";
+      s.crossOrigin = "anonymous";
+      s.integrity =
+        "sha384-3zSEDfvllQohrq0PHL1fOXJuC/jSOO34H46t6UQfobFOmxE5BpjjaIJY5F2/bMnU";
       s.onload = draw;
       s.onerror = () => notify("QR unavailable. Copy the link instead.");
       document.head.append(s);
@@ -243,9 +270,8 @@ function render() {
   const done = phase === "done",
     current = players[active],
     mine = !done && (!code || current.id === me);
-  const p = players[view],
-    t = totals(p),
-    preview = !done && rolls && view === active ? offers(p, dice) : null;
+  const preview = !done && rolls ? offers(current, dice) : null;
+  const t = totals(current);
   const ranking = [...players].sort(
     (a, b) => totals(b).total - totals(a).total,
   );
@@ -269,25 +295,6 @@ function render() {
           : held.every(Boolean)
             ? "Release a die or choose a score"
             : "Tap dice to hold or release them";
-  const tips = [
-    "Count ones",
-    "Count twos",
-    "Count threes",
-    "Count fours",
-    "Count fives",
-    "Count sixes",
-    "Sum all",
-    "Sum all",
-    "3 + 2 · 25",
-    "4 in a row · 30",
-    "5 in a row · 40",
-    "5 alike · 50",
-    "Sum all",
-  ];
-  function row(label, i) {
-    const n = preview?.points[i];
-    return `<div class="row"><strong>${label}</strong><span>${tips[i]}</span>${n != null ? `<button data-score="${i}" aria-label="${label} ${n}" class="${n ? "positive" : "zero"}" ${mine ? "" : "disabled"}>${n}</button>` : `<b>${p.card[i] < 0 ? "–" : p.card[i]}</b>`}</div>`;
-  }
   main.innerHTML = `<div class="table"><aside>
     <section class="felt">${
       done
@@ -301,24 +308,16 @@ function render() {
     ${mine && rolls < 3 ? `<button class="primary wide" id="roll" ${held.every(Boolean) ? "disabled" : ""}>Roll ${rolls ? 5 - held.filter(Boolean).length : 5} ${held.filter(Boolean).length === 4 ? "die" : "dice"}</button>` : ""}`
     }</section>
     <div class="history">${code ? "Room " + code + " · " : ""}${turn === 0 && game.draw ? "Opening rolls · " + game.draw.map((round) => round.map((r) => esc(players[r.i].name) + " " + r.value).join(", ")).join(" → ") : turn ? esc(last.name) + " scored " + last.points + " in " + labels[last.index] + (last.extra ? " + 100" : "") : ""}</div>
-    </aside><section class="box card"><div class="tabs">${players.map((a, i) => `<button data-view="${i}" aria-pressed="${view === i}">${active === i && !done ? "● " : ""}${esc(a.name)}${a.id === me ? " (you)" : ""} · ${totals(a).total}</button>`).join("")}</div>
-    <div class="split"><section><small>Upper section</small>${labels.slice(0, 6).map(row).join("")}
-    <div class="row">Upper total <b>${t.upper}</b></div><div class="row">Bonus · ${t.upper}/63 <b>${t.bonus}</b></div></section>
-    <section><small>Lower section</small>${labels
-      .slice(6)
-      .map((l, i) => row(l, i + 6))
-      .join("")}
-    <div class="row">Yahtzee bonus <b>${p.extra}</b></div></section></div>
-    <div class="row total">Grand total <b>${t.total}</b></div></section></div>`;
+    </aside>${sheet(game, preview, mine, me, esc)}</div>`;
+  const scroll = $(".scroll"),
+    cell = $(".sheet .current");
+  if (cell && scroll.scrollWidth > scroll.clientWidth)
+    scroll.scrollLeft = Math.max(
+      0,
+      cell.offsetLeft + cell.offsetWidth - scroll.clientWidth + 12,
+    );
   if ($("#roll")) $("#roll").onclick = () => act("roll");
   if ($("#again")) $("#again").onclick = () => act("start");
-  main.querySelectorAll("[data-view]").forEach(
-    (b) =>
-      (b.onclick = () => {
-        view = +b.dataset.view;
-        render();
-      }),
-  );
   main
     .querySelectorAll("[data-die]")
     .forEach((b) => (b.onclick = () => act("hold", +b.dataset.die)));
@@ -345,5 +344,10 @@ function render() {
 }
 const saved = JSON.parse(read("table8") || "null");
 home(invite ? "Join" : "Local");
-if (invite && read("seat" + invite)) guard(() => connect(invite, ""));
+if (
+  invite &&
+  read("tab-" + invite) &&
+  performance.getEntriesByType("navigation")[0]?.type === "reload"
+)
+  guard(() => connect(invite, "", false, read("tab-" + invite)));
 else if (!invite && saved?.game) receive(saved.game);
