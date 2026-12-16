@@ -162,19 +162,21 @@ server.listen(0, "127.0.0.1", async () => {
             p.waitForSelector('[data-die="0"][aria-pressed=true]'),
           ),
         );
-        const ctx = active.context(),
-          link = active.url(),
-          seat = pages.indexOf(active);
-        await active.close();
-        active = pages[seat] = await ctx.newPage();
-        if (!seat) host = active;
-        active.setDefaultTimeout(15000);
-        active.on("pageerror", (e) => errors.push(e.message));
-        await active.goto(link);
-        await active
-          .getByText("Resume as " + name.split("’")[0], { exact: true })
-          .click();
-        await active.waitForSelector('[data-die="0"][aria-pressed=true]');
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const ctx = active.context(),
+            link = active.url(),
+            seat = pages.indexOf(active);
+          await active.close();
+          active = pages[seat] = await ctx.newPage();
+          if (!seat) host = active;
+          active.setDefaultTimeout(15000);
+          active.on("pageerror", (e) => errors.push(e.message));
+          await active.goto(link);
+          await active
+            .getByText("Resume as " + name.split("’")[0], { exact: true })
+            .click();
+          await active.waitForSelector('[data-die="0"][aria-pressed=true]');
+        }
         await active.click("#roll");
         await active.getByText(/Roll 2 \/ 3/).waitFor();
         await active.click("#roll");

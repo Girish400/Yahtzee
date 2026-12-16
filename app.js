@@ -195,8 +195,20 @@ async function connect(key, name, create = false, resume) {
   seats.push({ id: me, name: g.players.find((p) => p.id === me).name });
   save("seats-" + key, JSON.stringify(seats));
   history.replaceState(null, "", "?join=" + code);
-  receive(g);
-  stop = online.watch(key, receive, (e) => notify(e.message));
+  // Only expose controls when the live listener has primed the transaction cache.
+  await new Promise((ready, reject) => {
+    stop = online.watch(
+      key,
+      (state) => {
+        receive(state);
+        ready();
+      },
+      (error) => {
+        notify(error.message);
+        reject(error);
+      },
+    );
+  });
 }
 function receive(g) {
   if (!g) {
